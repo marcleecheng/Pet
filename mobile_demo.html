@@ -165,6 +165,22 @@
       return data.sentiment || 'neutral';
     }
 
+    async function fetchFeedback(){
+      const resp = await fetch('/api/feedback', { method: 'POST' });
+      if (!resp.ok) throw new Error(await resp.text());
+      const data = await resp.json();
+      return (data.text || 'Be kind to yourself.');
+    }
+
+    async function analyze(text){
+      const resp = await fetch('/api/analyze', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text })
+      });
+      if (!resp.ok) throw new Error(await resp.text());
+      return await resp.json();
+    }
+
     async function sendMessage() {
       const textInput = document.getElementById('text');
       const text = textInput.value.trim();
@@ -176,10 +192,30 @@
       
       setStatus('Thinking...');
       try {
+        const signals = await analyze(text);
         const s = await classify(text);
         if (s === 'positive') setMood('happy');
         else if (s === 'neutral') setMood('neutral');
         else setMood('sad');
+        // talk triggers (minimal interaction system)
+        const emotion = (signals.valence === 'neg' && signals.arousal === 'high') ? 'distressed'
+          : (signals.valence === 'neg' ? 'sad' : (signals.valence === 'pos' && signals.arousal === 'low' ? 'calm' : 'neutral'));
+
+        const shouldTalk = signals.direct_question || signals.addressed_pet || signals.share || signals.crisis || emotion === 'distressed';
+
+        // random reinforcement rule (every 3-5 inputs) when silent
+        userInputCount += 1;
+        const randomTrigger = (userInputCount >= nextFeedbackTrigger);
+        if (shouldTalk || randomTrigger) {
+          userInputCount = 0;
+          nextFeedbackTrigger = 3 + Math.floor(Math.random()*3);
+          try {
+            const msg = await fetchFeedback();
+            showFeedbackMessage(msg);
+          } catch(_) {
+            showFeedbackMessage();
+          }
+        }
       } catch(e){ setStatus('Error: ' + (e.message||e)); }
     }
 
@@ -197,7 +233,15 @@
     let typeText = 'Hello human!';
     let shownChars = 0;
     let typeInterval = null;
-    let lookSequenceStarted = false;
+    let showCursor = true;
+    let overlayAlpha = 1;
+    let fadeInterval = null;
+    let fadeTimeoutId = null;
+    // Random feedback rule: trigger after 3-5 user inputs
+    let userInputCount = 0;
+    let nextFeedbackTrigger = 3 + Math.floor(Math.random()*3); // 3,4,5
+    const SIMPLE_FEEDBACKS = ['Rest.', 'Shine.', 'Grow.', "I'm here.", 'Breathe.', 'You did well.', 'Keep going.'];
+    // sequence handled per speaking event
 
     // Load handwriting font before drawing to canvas
     async function ensureAckiFontLoaded() {
@@ -218,52 +262,122 @@
       const w = overlay.width;
       const h = overlay.height;
       octx.clearRect(0, 0, w, h);
+      octx.save();
+      octx.globalAlpha = overlayAlpha;
       octx.fillStyle = 'rgba(255,255,255,0.0)';
       octx.fillRect(0, 0, w, h);
       octx.fillStyle = '#222';
       octx.font = '50px "Ackipreschool", Arial, sans-serif';
-      // Center align text horizontally
-      octx.textAlign = 'center';
+      octx.textAlign = 'left';
       octx.textBaseline = 'alphabetic';
       const textToShow = typeText.slice(0, shownChars);
-      const baseY = Math.floor(h * 0.62);  // baseline a bit below vertical center
-      // draw centered string
-      octx.fillText(textToShow, w/2, baseY);
-      // draw birdpaw cursor after current text, following glyph height
-      const metrics = octx.measureText(textToShow);
-      const endX = (w/2) + metrics.width/2;
-      const lastChar = textToShow.slice(-1) || ' ';
+
+      // word-wrap within overlay width with padding
+      const padding = Math.floor(w * 0.08);
+      const maxWidth = Math.max(10, w - padding * 2);
+      const words = textToShow.split(/\s+/);
+      const lines = [];
+      let current = '';
+      for (let i = 0; i < words.length; i++) {
+        const tryText = current ? current + ' ' + words[i] : words[i];
+        const width = octx.measureText(tryText).width;
+        if (width <= maxWidth) {
+          current = tryText;
+        } else {
+          if (current) lines.push(current);
+          // if single long word, hard-wrap by characters
+          if (octx.measureText(words[i]).width > maxWidth) {
+            let chunk = '';
+            for (const ch of words[i]) {
+              const tc = chunk + ch;
+              if (octx.measureText(tc).width <= maxWidth) chunk = tc; else { lines.push(chunk); chunk = ch; }
+            }
+            current = chunk;
+          } else {
+            current = words[i];
+          }
+        }
+      }
+      if (current) lines.push(current);
+
+      const fontSize = 50;
+      const lineHeight = Math.round(fontSize * 1.25);
+      const totalHeight = lines.length * lineHeight;
+      let startY = Math.max(lineHeight, Math.round((h - totalHeight) / 2 + lineHeight * 0.85));
+
+      // draw lines centered horizontally by manual x-left
+      for (let i = 0; i < lines.length; i++) {
+        const lw = octx.measureText(lines[i]).width;
+        const xLeft = Math.round((w - lw) / 2);
+        const yBase = startY + i * lineHeight;
+        octx.fillText(lines[i], xLeft, yBase);
+      }
+
+      // draw birdpaw cursor at end of last line
+      const lastLine = lines[lines.length - 1] || '';
+      const lastWidth = octx.measureText(lastLine).width;
+      const lastXLeft = Math.round((w - lastWidth) / 2);
+      const lastYBase = startY + (lines.length - 1) * lineHeight;
+      const lastChar = lastLine.slice(-1) || ' ';
       const lastMet = octx.measureText(lastChar);
-      const charTop = baseY - (lastMet.actualBoundingBoxAscent || 0);
-      const charBottom = baseY + (lastMet.actualBoundingBoxDescent || 0);
-      const cursorX = endX + 18;
-      const cursorY = charTop + (charBottom - charTop) * 0.65; // follow character body
+      const charTop = lastYBase - (lastMet.actualBoundingBoxAscent || 0);
+      const charBottom = lastYBase + (lastMet.actualBoundingBoxDescent || 0);
+      const cursorX = lastXLeft + lastWidth + 18;
+      const cursorY = charTop + (charBottom - charTop) * 0.65;
       // draw birdpaw svg image scaled to 96x96
       const imgW = 96, imgH = 96;
-      if (birdpawImg.complete) {
+      if (showCursor && birdpawImg.complete) {
         octx.drawImage(birdpawImg, cursorX - imgW*0.25, cursorY - imgH*0.5, imgW, imgH);
       } else {
-        birdpawImg.onload = () => octx.drawImage(birdpawImg, cursorX - imgW*0.25, cursorY - imgH*0.5, imgW, imgH);
+        if (showCursor) birdpawImg.onload = () => octx.drawImage(birdpawImg, cursorX - imgW*0.25, cursorY - imgH*0.5, imgW, imgH);
       }
+      octx.restore();
     }
 
     function startTypewriter() {
       if (typeInterval) clearInterval(typeInterval);
+      if (fadeInterval) { clearInterval(fadeInterval); fadeInterval = null; }
+      if (fadeTimeoutId) { clearTimeout(fadeTimeoutId); fadeTimeoutId = null; }
       shownChars = 0;
+      overlayAlpha = 1;
+      showCursor = true;
+      // Play look_1 -> look_2 -> look_3 once per speaking trigger
+      if (riveInstance) { runLookSequence(1); }
       typeInterval = setInterval(() => {
         if (shownChars < typeText.length) {
-          // Kick off Rive look_1 -> Look_2 -> Look_3 sequence twice when text starts appearing
-          if (!lookSequenceStarted && riveInstance) {
-            lookSequenceStarted = true;
-            runLookSequence(2);
-          }
           shownChars += 1;
           drawOverlay();
         } else {
           clearInterval(typeInterval);
           typeInterval = null;
+          // hide cursor when full text is shown
+          showCursor = false;
+          drawOverlay();
+          // start 10s hold then fade out slowly
+          fadeTimeoutId = setTimeout(() => {
+            fadeInterval = setInterval(() => {
+              overlayAlpha -= 0.05;
+              if (overlayAlpha <= 0) {
+                overlayAlpha = 0;
+                drawOverlay();
+                clearInterval(fadeInterval);
+                fadeInterval = null;
+                // final clear
+                octx.clearRect(0,0,overlay.width,overlay.height);
+              } else {
+                drawOverlay();
+              }
+            }, 80);
+          }, 10000);
         }
       }, 120);
+    }
+
+    function randomInt(min, max) { return Math.floor(Math.random() * (max - min + 1)) + min; }
+
+    function showFeedbackMessage(msg) {
+      typeText = msg || SIMPLE_FEEDBACKS[randomInt(0, SIMPLE_FEEDBACKS.length - 1)];
+      startTypewriter();
     }
 
     function delay(ms) { return new Promise(res => setTimeout(res, ms)); }
@@ -276,7 +390,7 @@
       return false;
     }
 
-    async function runLookSequence(cycles = 2) {
+    async function runLookSequence(cycles = 1) {
       try {
         for (let i = 0; i < cycles; i++) {
           tryPlay(['look_1','Look_1','LOOK_1']);

@@ -1,0 +1,37 @@
+Minimal Interaction System
+1) Inputs (per user message)
+
+valence ∈ {neg, neutral, pos}
+arousal ∈ {low, med, high}
+direct_question (bool) — “?”, “what should I…”
+addressed_pet (bool) — “Birdie…”, “hey buddy…”
+share (bool) — ≥12 words or starts with “I feel / I’m / Today…”
+similar_story (bool) — cosine ≥0.85 vs last 5 shares (optional, if you have embeddings)
+crisis (bool) — self-harm keywords (safety)
+
+Rolling counters:
+shares_20m (last 20 min), similar_24h (last 24 h)
+
+2) Emotion Buckets (simple, robust)
+Map (valence, arousal) → emotion
+neg+high → distressed
+neg+med → sad/concerned
+neg+low → tired/low
+neutral+any → neutral
+pos+low → calm/content
+pos+high → excited/proud
+
+3) When to Speak vs. Stay Silent
+
+Default = silent (nonverbal emotes only).
+Talk triggers (start/continue a short episode; cap total replies per episode to ≤9; input 3-5 times in silent mode):
+direct_question OR addressed_pet
+shares_20m ≥ 3 OR similar_24h ≥ 3
+emotion ∈ {distressed, sad/concerned} and arousal ≠ low
+
+crisis → do one safe, brief text reply (no humor)
+Nudge-only (no text):
+arousal = med and emotion ≠ distressed and not asked directly
+
+Cooldown:
+After an episode ends or 5 min silence → nonverbal only until a talk trigger fires again.
