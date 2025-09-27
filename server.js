@@ -92,28 +92,18 @@ app.post('/api/sentiment', async (req, res) => {
       max_tokens: 10
     };
 
-    console.log('[DEBUG] Request to OpenRouter:', {
-      model,
-      hasOrg: !!process.env.OPENROUTER_ORG,
-      keyPrefix: apiKey.slice(0, 8) + '...'
-    });
-
     const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
       headers,
       body: JSON.stringify(payload)
     });
 
-    console.log('[DEBUG] OpenRouter response status:', resp.status);
-
     if (!resp.ok) {
       const errText = await resp.text();
-      console.log('[DEBUG] OpenRouter error:', errText);
       return res.status(resp.status).json({ error: errText });
     }
 
     const json = await resp.json();
-    console.log('[DEBUG] OpenRouter success:', json);
     
     const content = json?.choices?.[0]?.message?.content || 'neutral';
     // Simple text parsing
@@ -123,7 +113,6 @@ app.post('/api/sentiment', async (req, res) => {
     
     return res.json({ sentiment });
   } catch (e) {
-    console.log('[DEBUG] Exception:', e.message);
     return res.status(500).json({ error: e?.message || 'unknown error' });
   }
 });
