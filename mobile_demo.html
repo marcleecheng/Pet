@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Pet Companion - Mobile Demo</title>
+    <style>
+        body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, Arial; background: #f6f7fb; }
+        .wrap { max-width: 480px; margin: 0 auto; padding: 16px; }
+        .card { background: #fff; border-radius: 16px; box-shadow: 0 8px 24px rgba(0,0,0,0.08); padding: 16px; }
+        h1 { font-size: 20px; margin: 0 0 8px; }
+        .canvasBox { display:flex; align-items:center; justify-content:center; }
+        canvas { width: 100%; height: auto; max-width: 420px; border-radius: 12px; background: #fafafa; border: 1px solid #eee; }
+        .row { display:flex; gap:8px; margin-top:12px; }
+        input { flex:1; padding: 12px 14px; border-radius: 999px; border: 1px solid #ddd; font-size: 16px; }
+        button { padding: 12px 16px; border-radius: 999px; border: 0; background:#5b8cff; color:#fff; font-size:16px; }
+        .status { margin-top:8px; font-size:12px; color:#666; }
+    </style>
+    <script src="https://unpkg.com/@rive-app/canvas@2.7.0/rive.js"></script>
+</head>
+<body>
+    <div class="wrap">
+        <div class="card">
+            <h1>Pet Companion</h1>
+            <div class="canvasBox">
+                <canvas id="pet" width="420" height="420"></canvas>
+            </div>
+            <div class="row">
+                <input id="text" placeholder="Tell me how you feel..." />
+                <button id="send">Send</button>
+            </div>
+            <div class="status" id="status">Idle: look_C. Your messages shape how the pet feels.</div>
+            <div class="status" id="smStatus"></div>
+            <div class="status" id="inputsList"></div>
+        </div>
+    </div>
+
+    <script>
+    const canvas = document.getElementById('pet');
+    const statusEl = document.getElementById('status');
+    const smEl = document.getElementById('smStatus');
+    const inputsEl = document.getElementById('inputsList');
+    let riveInstance = null;
+    let inputs = [];
+    const CANDIDATE_STATE_MACHINES = ['look','equipChange','fx','DressUp'];
+    const CANDIDATE_ANIMATIONS = ['Idle','look_C','idle','Loop','loop','Default','default'];
+    const CANDIDATE_PATHS = ['/dress_up.riv','dress_up.riv'];
+
+    function setStatus(s){ statusEl.textContent = s; }
+
+    function safeResize() {
+      try {
+        if (!canvas) return;
+        const ratio = window.devicePixelRatio || 1;
+        const rectWidth = canvas.clientWidth;
+        const rectHeight = canvas.clientHeight || canvas.width;
+        canvas.width = Math.floor(rectWidth * ratio);
+        canvas.height = Math.floor(rectHeight * ratio);
+        if (riveInstance && typeof riveInstance.resizeDrawingSurfaceToCanvas === 'function') {
+          riveInstance.resizeDrawingSurfaceToCanvas();
+        }
+      } catch (_) {}
+    }
+
+    function playAnyAnimationFallback() {
+      try { if (typeof riveInstance.play === 'function') riveInstance.play(); } catch(_) {}
+      for (const name of CANDIDATE_ANIMATIONS) {
+        try { riveInstance.play(name); setStatus('Playing: ' + name); break; } catch(_) {}
+      }
+    }
+
+    function tryAnimationsMode() {
+      let idx = 0;
+      function tryOne(name, pathIdx = 0) {
+        riveInstance = new rive.Rive({
+          src: CANDIDATE_PATHS[pathIdx] || '/dress_up.riv',
+          canvas,
+          autoplay: true,
+          artboard: 'character',
+          animations: name,
+          layout: new rive.Layout({ fit: rive.Fit.Contain, alignment: rive.Alignment.Center }),
+          onLoad: () => { safeResize(); setStatus('Loaded animation: ' + name + ' from ' + (CANDIDATE_PATHS[pathIdx]||'/dress_up.riv')); },
+          onLoadError: (err) => {
+            smEl.textContent = 'Anim load failed path ' + (CANDIDATE_PATHS[pathIdx]||'/dress_up.riv') + ' err: ' + err;
+            if ((pathIdx+1) < CANDIDATE_PATHS.length) { tryOne(name, pathIdx+1); return; }
+            if (idx < CANDIDATE_ANIMATIONS.length - 1) { idx += 1; tryOne(CANDIDATE_ANIMATIONS[idx], 0); }
+            else setStatus('Could not start any animation');
+          }
+        });
+      }
+      tryOne(CANDIDATE_ANIMATIONS[idx]);
+    }
+
+    function initRive() {
+      const sms = CANDIDATE_STATE_MACHINES.slice();
+      let i = 0;
+      function trySM(name, pathIdx = 0) {
+        riveInstance = new rive.Rive({
+          src: CANDIDATE_PATHS[pathIdx] || '/dress_up.riv',
+          canvas,
+          autoplay: true,
+          artboard: 'character',
+          stateMachines: name,
+          layout: new rive.Layout({ fit: rive.Fit.Contain, alignment: rive.Alignment.Center }),
+          onLoad: () => {
+            safeResize();
+            setStatus('Loaded SM: ' + name + ' from ' + (CANDIDATE_PATHS[pathIdx]||'/dress_up.riv'));
+            try { inputs = riveInstance.stateMachineInputs(name) || []; } catch(_) { inputs = []; }
+            // ensure motion
+            try { riveInstance.play('Idle'); } catch(_) { try { riveInstance.play('look_C'); } catch(_) {} }
+            if (inputs.length) {
+              inputsEl.textContent = 'Inputs: ' + inputs.map(x => x.name + ' (' + x.type + ')').join(', ');
+            } else {
+              inputsEl.textContent = 'No state inputs found on ' + name;
+            }
+            smEl.textContent = 'Active SM: ' + name;
+            if (!inputs.length && i < sms.length - 1) { i += 1; trySM(sms[i], pathIdx); }
+          },
+          onLoadError: (err) => {
+            smEl.textContent = 'SM load failed ' + name + ' path ' + (CANDIDATE_PATHS[pathIdx]||'/dress_up.riv') + ' err: ' + err;
+            if ((pathIdx+1) < CANDIDATE_PATHS.length) { trySM(name, pathIdx+1); return; }
+            if (i < sms.length - 1) { i += 1; trySM(sms[i], 0); }
+            else { playAnyAnimationFallback(); setTimeout(tryAnimationsMode, 200); }
+          }
+        });
+      }
+      trySM(sms[i]);
+    }
+
+    function setMood(mood) {
+      const map = { happy: 'change_G2', neutral: 'change_G1', sad: 'change_H3' };
+      const input = inputs.find(i => i.name === map[mood]);
+      if (input) {
+        if (input.type === 'trigger') input.fire();
+        else if (input.type === 'boolean') input.value = true;
+        else if (input.type === 'number') input.value = 1;
+        setStatus('Mood → ' + mood);
+      } else {
+        // fallback: play animation by name
+        try { riveInstance.play(map[mood]); setStatus('Played clip → ' + map[mood]); } catch(_) { setStatus('No input/clip for ' + mood); }
+      }
+    }
+
+    async function classify(text){
+      const resp = await fetch('/api/sentiment', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text })
+      });
+      if (!resp.ok) throw new Error(await resp.text());
+      const data = await resp.json();
+      return data.sentiment || 'neutral';
+    }
+
+    document.getElementById('send').addEventListener('click', async () => {
+      const text = document.getElementById('text').value.trim();
+      if (!text) return;
+      setStatus('Thinking...');
+      try {
+        const s = await classify(text);
+        if (s === 'positive') setMood('happy');
+        else if (s === 'neutral') setMood('neutral');
+        else setMood('sad');
+      } catch(e){ setStatus('Error: ' + (e.message||e)); }
+    });
+
+    window.addEventListener('DOMContentLoaded', () => { initRive(); safeResize(); window.addEventListener('resize', safeResize); });
+    </script>
+</body>
+</html>
+
+

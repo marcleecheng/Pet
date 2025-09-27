@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dress Up Rive Demo - Change G2 State</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+        
+        .container {
+            background: white;
+            border-radius: 20px;
+            padding: 30px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.1);
+            text-align: center;
+        }
+        
+        h1 {
+            color: #333;
+            margin-bottom: 20px;
+        }
+        
+        #canvas {
+            border: 3px solid #ddd;
+            border-radius: 15px;
+            margin: 20px 0;
+            background: #f8f9fa;
+            /* lock visual size; internal pixel ratio handled in JS */
+            width: 480px;
+            height: 480px;
+            max-width: 90vw;
+            max-height: 70vh;
+            display: block;
+        }
+        
+        .input-section {
+            margin: 20px 0;
+        }
+        
+        input[type="text"] {
+            padding: 12px 20px;
+            font-size: 16px;
+            border: 2px solid #ddd;
+            border-radius: 25px;
+            width: 200px;
+            outline: none;
+            transition: border-color 0.3s;
+        }
+        
+        input[type="text"]:focus {
+            border-color: #667eea;
+        }
+        
+        .instruction {
+            color: #666;
+            margin: 10px 0;
+            font-size: 14px;
+        }
+        
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 10px;
+            font-weight: bold;
+        }
+        
+        .status.success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        
+        .status.error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+        
+        .status.info {
+            background: #d1ecf1;
+            color: #0c5460;
+            border: 1px solid #bee5eb;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎮 Dress Up Rive Demo</h1>
+        <p>Type "fly" to trigger the change_G2 state!</p>
+        
+        <canvas id="canvas" width="400" height="400"></canvas>
+        
+        <div class="input-section">
+            <input type="text" id="userInput" placeholder="Type 'fly' here..." />
+            <div class="instruction">✨ Enter "fly" to see the animation change!</div>
+        </div>
+        
+        <div id="status" class="status info">Loading Rive animation...</div>
+        <div id="smStatus" class="status info">Detecting state machine...</div>
+        <div id="inputsList" class="status info" style="display:none"></div>
+    </div>
+
+    <!-- Rive Runtime -->
+    <script src="https://unpkg.com/@rive-app/canvas@2.7.0/rive.js"></script>
+    
+    <script>
+        let riveInstance = null;
+        let changeG2Input = null;
+        let activeStateMachineName = null;
+        let lastPlayedAnimation = null;
+        // Hoisted candidates so all helper functions can use them
+        const CANDIDATE_STATE_MACHINES = ['look','equipChange','fx','DressUp'];
+        const CANDIDATE_ANIMATIONS = [
+            'Idle','look_C','idle','Loop','loop','Main','main','Default','default',
+            'change_G2','Change_G2','changeG2','ChangeG2','Fly','fly','Flys','Flying','Start','Run','Play'
+        ];
+        
+        // Status display function
+        function updateStatus(message, type = 'info') {
+            const statusDiv = document.getElementById('status');
+            statusDiv.textContent = message;
+            statusDiv.className = `status ${type}`;
+        }
+        
+        // Initialize Rive trying common state machine names and using correct API
+        function initRive() {
+            const canvas = document.getElementById('canvas');
+            const smStatus = document.getElementById('smStatus');
+            const inputsList = document.getElementById('inputsList');
+
+            // Try your actual state machines first (from Rive file)
+            const candidateStateMachines = CANDIDATE_STATE_MACHINES;
+
+            const candidateAnimations = CANDIDATE_ANIMATIONS;
+
+            let candidateIndex = 0;
+
+            function tryInitWith(name) {
+                // Cleanup any previous instance
+                if (riveInstance && typeof riveInstance.cleanup === 'function') {
+                    try { riveInstance.cleanup(); } catch (e) {}
+                }
+                activeStateMachineName = name;
+                smStatus.textContent = 'Trying state machine: ' + name + ' ...';
+
+                riveInstance = new rive.Rive({
+                    src: 'dress_up.riv',
+                    canvas: canvas,
+                    autoplay: true,
+                    artboard: 'character',
+                    stateMachines: name,
+                    layout: new rive.Layout({ fit: rive.Fit.Contain, alignment: rive.Alignment.Center }),
+                    onLoad: () => {
+                        updateStatus('✅ Rive file loaded', 'success');
+                        smStatus.textContent = 'Loaded with state machine: ' + name;
+                        safeResize();
+                        // Ensure something animates immediately
+                        try { riveInstance.play('Idle'); } catch (e) { try { riveInstance.play('look_C'); } catch (e2) {} }
+
+                        // Fetch inputs for the active state machine
+                        let inputs = [];
+                        try {
+                            inputs = riveInstance.stateMachineInputs(name) || [];
+                        } catch (e) {
+                            inputs = [];
+                        }
+
+                        // Show inputs list for visibility
+                        if (inputs.length > 0) {
+                            inputsList.style.display = 'block';
+                            inputsList.textContent = 'Inputs: ' + inputs.map(i => i.name + ' (' + i.type + ')').join(', ');
+                        } else {
+                            inputsList.style.display = 'block';
+                            inputsList.textContent = 'No inputs found for state machine: ' + name;
+                        }
+
+                        // Pick change_G2 input if it exists (case-insensitive)
+                        changeG2Input = inputs.find(i => i.name.toLowerCase() === 'change_g2');
+
+                        if (changeG2Input) {
+                            updateStatus('✅ Found change_G2 input on "' + name + '"', 'success');
+                        } else if (inputs.length === 0 && candidateIndex < candidateStateMachines.length - 1) {
+                            // If no inputs found, try the next state machine name
+                            candidateIndex += 1;
+                            tryInitWith(candidateStateMachines[candidateIndex]);
+                        } else if (!changeG2Input && candidateIndex < candidateStateMachines.length - 1) {
+                            // Inputs exist but not our target; still try others
+                            candidateIndex += 1;
+                            tryInitWith(candidateStateMachines[candidateIndex]);
+                        } else if (!changeG2Input) {
+                            updateStatus('⚠️ change_G2 not found. Trying animation fallbacks...', 'error');
+                            // When no input, attempt to play default/known animations so content animates
+                            playAnyAnimationFallback();
+                            // Also try reloading in animations mode with common names
+                            setTimeout(() => tryAnimationsMode(), 300);
+                        }
+                    },
+                    onLoadError: (error) => {
+                        updateStatus('❌ Error loading Rive file: ' + error, 'error');
+                        if (candidateIndex < candidateStateMachines.length - 1) {
+                            candidateIndex += 1;
+                            tryInitWith(candidateStateMachines[candidateIndex]);
+                        }
+                    },
+                    onStateChange: (event) => {
+                        console.log('State changed:', event);
+                        updateStatus('🎯 Animation state changed!', 'success');
+                    }
+                });
+            }
+
+            tryInitWith(candidateStateMachines[candidateIndex]);
+        }
+
+        function safeResize() {
+            try {
+                const canvas = document.getElementById('canvas');
+                if (!canvas) return;
+                const ratio = window.devicePixelRatio || 1;
+                // keep CSS size; set backing store size for crispness
+                const rectWidth = Math.min(canvas.clientWidth, canvas.parentElement.clientWidth);
+                const rectHeight = canvas.clientHeight;
+                canvas.width = Math.floor(rectWidth * ratio);
+                canvas.height = Math.floor(rectHeight * ratio);
+                if (riveInstance && typeof riveInstance.resizeDrawingSurfaceToCanvas === 'function') {
+                    riveInstance.resizeDrawingSurfaceToCanvas();
+                }
+            } catch (e) {}
+        }
+
+        function playAnyAnimationFallback() {
+            // Try to play something sensible if the state machine has no inputs
+            // First, try playing with no args to start whatever is available
+            try {
+                if (typeof riveInstance.play === 'function') {
+                    riveInstance.play();
+                }
+            } catch (e) {}
+
+            // Then, try common animation names until one sticks (best-effort)
+            let tried = [];
+            for (const candidate of ['change_G2', ...new Set(CANDIDATE_ANIMATIONS)]) {
+                try {
+                    if (typeof riveInstance.play === 'function') {
+                        riveInstance.play(candidate);
+                        lastPlayedAnimation = candidate;
+                        updateStatus('▶️ Playing animation: ' + candidate, 'info');
+                        break;
+                    }
+                } catch (e) {
+                    tried.push(candidate);
+                }
+            }
+        }
+
+        function tryAnimationsMode() {
+            const canvas = document.getElementById('canvas');
+            const smStatus = document.getElementById('smStatus');
+            let idx = 0;
+
+            function tryOne(name) {
+                // cleanup previous
+                if (riveInstance && typeof riveInstance.cleanup === 'function') {
+                    try { riveInstance.cleanup(); } catch (e) {}
+                }
+                smStatus.textContent = 'Trying animation: ' + name + ' ...';
+                // Do not cleanup immediately before creating a new Rive; allow GC to settle
+                riveInstance = new rive.Rive({
+                    src: 'dress_up.riv',
+                    canvas: canvas,
+                    autoplay: true,
+                    artboard: 'character',
+                    animations: name,
+                    layout: new rive.Layout({ fit: rive.Fit.Contain, alignment: rive.Alignment.Center }),
+                    onLoad: () => {
+                        updateStatus('✅ Loaded animation: ' + name, 'success');
+                        safeResize();
+                        lastPlayedAnimation = name;
+                    },
+                    onLoadError: () => {
+                        // try next candidate
+                        if (idx < CANDIDATE_ANIMATIONS.length - 1) {
+                            idx += 1;
+                            tryOne(CANDIDATE_ANIMATIONS[idx]);
+                        } else {
+                            updateStatus('❌ Could not start any animation. Please confirm animation names in the .riv.', 'error');
+                        }
+                    }
+                });
+            }
+
+            tryOne(CANDIDATE_ANIMATIONS[idx]);
+        }
+        
+        // Handle user input
+        function handleInput() {
+            const inputField = document.getElementById('userInput');
+            const userText = inputField.value.toLowerCase().trim();
+            
+            if (userText === 'fly') {
+                if (changeG2Input) {
+                    // Trigger the change_G2 state
+                    if (changeG2Input.type === 'trigger') {
+                        changeG2Input.fire();
+                        updateStatus('🚀 Triggered change_G2 state with "fly"!', 'success');
+                    } else if (changeG2Input.type === 'boolean') {
+                        changeG2Input.value = true;
+                        updateStatus('🚀 Activated change_G2 state with "fly"!', 'success');
+                        // Reset after a short delay
+                        setTimeout(() => {
+                            changeG2Input.value = false;
+                        }, 1000);
+                    } else if (changeG2Input.type === 'number') {
+                        changeG2Input.value = 1;
+                        updateStatus('🚀 Set change_G2 value to 1 with "fly"!', 'success');
+                    }
+                    
+                    // Clear input field
+                    inputField.value = '';
+                } else {
+                    // No input available: attempt to play an animation named change_G2 (or variants)
+                    const variants = ['change_G2','Change_G2','changeG2','ChangeG2','Fly','fly'];
+                    let played = false;
+                    for (const name of variants) {
+                        try {
+                            if (typeof riveInstance.play === 'function') {
+                                riveInstance.play(name);
+                                lastPlayedAnimation = name;
+                                updateStatus('▶️ Played animation: ' + name, 'success');
+                                played = true;
+                                break;
+                            }
+                        } catch (e) {}
+                    }
+                    if (!played) {
+                        updateStatus('❌ change_G2 input not available; also could not find an animation named change_G2/Fly.', 'error');
+                    }
+                }
+            }
+        }
+        
+        // Event listeners
+        document.addEventListener('DOMContentLoaded', () => {
+            initRive();
+            safeResize();
+            window.addEventListener('resize', safeResize);
+            
+            const inputField = document.getElementById('userInput');
+            
+            // Listen for Enter key or input changes
+            inputField.addEventListener('keyup', (event) => {
+                if (event.key === 'Enter') {
+                    handleInput();
+                }
+            });
+            
+            // Also trigger on input change
+            inputField.addEventListener('input', () => {
+                const userText = inputField.value.toLowerCase().trim();
+                if (userText === 'fly') {
+                    handleInput();
+                }
+            });
+        });
+    </script>
+</body>
+</html>
