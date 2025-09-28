@@ -214,7 +214,7 @@
       if (!text) return;
       
       // Show the last message and clear input
-      document.getElementById('lastMessage').textContent = `"${text}"`;
+      document.getElementById('lastMessage').textContent = text;
       // Add a flying chat bubble for the user's message
       addChatBubble(text);
       textInput.value = '';
