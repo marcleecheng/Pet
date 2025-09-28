@@ -4,6 +4,8 @@ import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import https from 'https';
+import dns from 'dns';
 if (fs.existsSync('.env.local')) {
   dotenv.config({ path: '.env.local' });
 } else {
@@ -69,7 +71,7 @@ app.post('/api/sentiment', async (req, res) => {
       return res.status(500).json({ error: 'OPENROUTER_API_KEY missing/invalid on server' });
     }
 
-    const model = process.env.OPENROUTER_MODEL || 'deepseek/deepseek-chat-v3.1:free';
+    const model = process.env.OPENROUTER_MODEL || 'deepseek/deepseek-chat-v3-0324:free';
     const headers = {
       'Authorization': `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
@@ -92,10 +94,11 @@ app.post('/api/sentiment', async (req, res) => {
       max_tokens: 10
     };
 
-    const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    const resp = await fetchWithRetry('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
       headers,
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
+      agent: getHttpsAgent(),
     });
 
     if (!resp.ok) {
@@ -128,7 +131,7 @@ app.post('/api/feedback', async (req, res) => {
     const ip = req.headers['x-forwarded-for']?.toString().split(',')[0] || req.socket.remoteAddress || 'anon';
     const context = recentByIp.get(ip) || [];
 
-    const model = process.env.OPENROUTER_MODEL || 'deepseek/deepseek-chat-v3.1:free';
+    const model = process.env.OPENROUTER_MODEL || 'deepseek/deepseek-chat-v3-0324:free';
     const headers = {
       'Authorization': `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
@@ -138,7 +141,8 @@ app.post('/api/feedback', async (req, res) => {
     if (process.env.OPENROUTER_ORG) headers['X-OpenRouter-Organization'] = process.env.OPENROUTER_ORG;
 
     const crisis = !!(req.body && req.body.crisis);
-    const prompt = `Write a 5–10 word line as a wise, loyal pet who cares about the user's issue and speaks with warm wit (never sarcasm).\nRules: one short sentence, no emojis, no hashtags, no quotes.${crisis ? '\nIMPORTANT: no humor; be calm, safe, and supportive.' : ''}\nContext (optional): ${context.join(' ')}\n`;
+    const latestText = (req.body && typeof req.body.text === 'string') ? req.body.text : '';
+    const prompt = `Write a 5–10 word line as a wise, loyal pet who cares about the user's issue and speaks with warm wit (never sarcasm).\nRules: one short sentence, no emojis, no hashtags, no quotes.${crisis ? '\nIMPORTANT: no humor; be calm, safe, and supportive.' : ''}\nUser just said: ${latestText}\nRecent context: ${context.join(' ')}\n`;
 
     const payload = {
       model,
@@ -150,10 +154,11 @@ app.post('/api/feedback', async (req, res) => {
       max_tokens: 32
     };
 
-    const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    const resp = await fetchWithRetry('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
       headers,
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
+      agent: getHttpsAgent(),
     });
 
     if (!resp.ok) {
@@ -184,7 +189,7 @@ app.post('/api/analyze', async (req, res) => {
     const apiKey = (process.env.OPENROUTER_API_KEY || '').trim();
     if (!apiKey || !apiKey.startsWith('sk-')) return res.status(500).json({ error: 'OPENROUTER_API_KEY missing/invalid on server' });
 
-    const model = process.env.OPENROUTER_MODEL || 'deepseek/deepseek-chat-v3.1:free';
+    const model = process.env.OPENROUTER_MODEL || 'deepseek/deepseek-chat-v3-0324:free';
     const headers = {
       'Authorization': `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
@@ -205,7 +210,7 @@ app.post('/api/analyze', async (req, res) => {
       max_tokens: 128
     };
 
-    const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', { method: 'POST', headers, body: JSON.stringify(payload) });
+    const resp = await fetchWithRetry('https://openrouter.ai/api/v1/chat/completions', { method: 'POST', headers, body: JSON.stringify(payload), agent: getHttpsAgent() });
     if (!resp.ok) return res.status(resp.status).json({ error: await resp.text() });
     const json = await resp.json();
     let content = json?.choices?.[0]?.message?.content || '{}';
@@ -225,6 +230,36 @@ app.post('/api/analyze', async (req, res) => {
     return res.status(500).json({ error: e?.message || 'unknown error' });
   }
 });
+
+// --- Networking helpers: retries, timeouts, IPv4 enforcement ---
+function getHttpsAgent() {
+  const keepAlive = true;
+  const forceIPv4 = process.env.FORCE_IPV4 === '1';
+  const agentOptions = { keepAlive };
+  if (forceIPv4) {
+    agentOptions.lookup = (hostname, options, callback) => dns.lookup(hostname, { family: 4 }, callback);
+  }
+  return new https.Agent(agentOptions);
+}
+
+async function fetchWithRetry(url, options, retries = 2) {
+  const timeoutMs = Number(process.env.OPENROUTER_TIMEOUT_MS || 20000);
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(url, { ...options, signal: controller.signal });
+      clearTimeout(timer);
+      return resp;
+    } catch (err) {
+      clearTimeout(timer);
+      if (attempt === retries) throw err;
+      // small backoff
+      await new Promise(r => setTimeout(r, 300 * (attempt + 1)));
+      continue;
+    }
+  }
+}
 
 const port = process.env.PORT || 3000;
 app.listen(port, () => {

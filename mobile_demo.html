@@ -165,8 +165,8 @@
       return data.sentiment || 'neutral';
     }
 
-    async function fetchFeedback(crisis=false){
-      const resp = await fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ crisis }) });
+    async function fetchFeedback(crisis=false, userText=''){
+      const resp = await fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ crisis, text: userText }) });
       if (!resp.ok) throw new Error(await resp.text());
       const data = await resp.json();
       return (data.text || SIMPLE_FEEDBACKS[randomInt(0, SIMPLE_FEEDBACKS.length - 1)]);
@@ -194,9 +194,6 @@
       try {
         const signals = await analyze(text);
         const s = await classify(text);
-        if (s === 'positive') setMood('happy');
-        else if (s === 'neutral') setMood('neutral');
-        else setMood('sad');
         // talk triggers (minimal interaction system)
         const emotion = (signals.valence === 'neg' && signals.arousal === 'high') ? 'distressed'
           : (signals.valence === 'neg' ? 'sad' : (signals.valence === 'pos' && signals.arousal === 'low' ? 'calm' : 'neutral'));
@@ -206,15 +203,22 @@
         // random reinforcement rule (every 3-5 inputs) when silent
         userInputCount += 1;
         const randomTrigger = (userInputCount >= nextFeedbackTrigger);
+
+        // 1) If talk triggers OR random trigger fire → words (and look_1..3)
         if (shouldTalk || randomTrigger) {
           userInputCount = 0;
           nextFeedbackTrigger = 3 + Math.floor(Math.random()*3);
           try {
-            const msg = await fetchFeedback(!!signals.crisis);
+            const msg = await fetchFeedback(!!signals.crisis, text);
             showFeedbackMessage(msg);
           } catch(_) {
             showFeedbackMessage();
           }
+        } else {
+          // 2) Otherwise, state-only (no words)
+          if (s === 'positive') { setMood('happy'); return; }
+          if (s === 'neutral') { setMood('neutral'); return; }
+          if (s === 'negative') { setMood('sad'); return; }
         }
       } catch(e){ setStatus('Error: ' + (e.message||e)); }
     }
@@ -341,12 +345,14 @@
       shownChars = 0;
       overlayAlpha = 1;
       showCursor = true;
+      // allow look sequence to run for each new message
+      lookSequenceStarted = false;
       typeInterval = setInterval(() => {
         if (shownChars < typeText.length) {
           // Kick off Rive look_1 -> Look_2 -> Look_3 sequence twice when text starts appearing
           if (!lookSequenceStarted && riveInstance) {
             lookSequenceStarted = true;
-            runLookSequence(2);
+            runLookSequence(1);
           }
           shownChars += 1;
           drawOverlay();
