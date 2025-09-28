@@ -165,11 +165,11 @@
       return data.sentiment || 'neutral';
     }
 
-    async function fetchFeedback(){
-      const resp = await fetch('/api/feedback', { method: 'POST' });
+    async function fetchFeedback(crisis=false){
+      const resp = await fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ crisis }) });
       if (!resp.ok) throw new Error(await resp.text());
       const data = await resp.json();
-      return (data.text || 'Be kind to yourself.');
+      return (data.text || SIMPLE_FEEDBACKS[randomInt(0, SIMPLE_FEEDBACKS.length - 1)]);
     }
 
     async function analyze(text){
@@ -210,7 +210,7 @@
           userInputCount = 0;
           nextFeedbackTrigger = 3 + Math.floor(Math.random()*3);
           try {
-            const msg = await fetchFeedback();
+            const msg = await fetchFeedback(!!signals.crisis);
             showFeedbackMessage(msg);
           } catch(_) {
             showFeedbackMessage();
@@ -241,7 +241,7 @@
     let userInputCount = 0;
     let nextFeedbackTrigger = 3 + Math.floor(Math.random()*3); // 3,4,5
     const SIMPLE_FEEDBACKS = ['Rest.', 'Shine.', 'Grow.', "I'm here.", 'Breathe.', 'You did well.', 'Keep going.'];
-    // sequence handled per speaking event
+    let lookSequenceStarted = false;
 
     // Load handwriting font before drawing to canvas
     async function ensureAckiFontLoaded() {
@@ -341,10 +341,13 @@
       shownChars = 0;
       overlayAlpha = 1;
       showCursor = true;
-      // Play look_1 -> look_2 -> look_3 once per speaking trigger
-      if (riveInstance) { runLookSequence(1); }
       typeInterval = setInterval(() => {
         if (shownChars < typeText.length) {
+          // Kick off Rive look_1 -> Look_2 -> Look_3 sequence twice when text starts appearing
+          if (!lookSequenceStarted && riveInstance) {
+            lookSequenceStarted = true;
+            runLookSequence(2);
+          }
           shownChars += 1;
           drawOverlay();
         } else {
@@ -390,7 +393,7 @@
       return false;
     }
 
-    async function runLookSequence(cycles = 1) {
+    async function runLookSequence(cycles = 2) {
       try {
         for (let i = 0; i < cycles; i++) {
           tryPlay(['look_1','Look_1','LOOK_1']);
@@ -410,8 +413,8 @@
       initRive();
       safeResize();
       window.addEventListener('resize', safeResize);
-      // Kick off the test typewriter (persistent during test)
-      ensureAckiFontLoaded().then(() => startTypewriter());
+      // Load font so first feedback draws cleanly
+      ensureAckiFontLoaded();
     });
     </script>
 </body>
