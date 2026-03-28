@@ -67,7 +67,7 @@
     const inputsEl = document.getElementById('inputsList');
     let riveInstance = null;
     let inputs = [];
-    const CANDIDATE_STATE_MACHINES = ['look','equipChange','fx','DressUp'];
+    const CANDIDATE_STATE_MACHINES = ['State Machine 1','look','equipChange','fx','DressUp'];
     const CANDIDATE_ANIMATIONS = ['Idle','look_C','idle','Loop','loop','Default','default'];
     const CANDIDATE_PATHS = ['/dress_up.riv','dress_up.riv'];
 
@@ -171,14 +171,35 @@
 
     function setMood(mood) {
       const map = { happy: 'change_G2', neutral: 'change_G1', sad: 'change_H3' };
-      const input = inputs.find(i => i.name === map[mood]);
+      const targetName = map[mood];
+      if (!targetName) return;
+      // Try all known state machines for the input
+      const input = inputs.find(i => i.name === targetName);
       if (input) {
         if (input.type === 'trigger') input.fire();
         else if (input.type === 'boolean') input.value = true;
         else if (input.type === 'number') input.value = 1;
+        console.log('[Mood] Fired input:', targetName, 'type:', input.type);
       } else {
-        // fallback: play animation by name
-        try { riveInstance.play(map[mood]); } catch(_) {}
+        // fallback: try firing as trigger on all state machines
+        let fired = false;
+        for (const smName of CANDIDATE_STATE_MACHINES) {
+          try {
+            const smInputs = riveInstance.stateMachineInputs(smName) || [];
+            const found = smInputs.find(i => i.name === targetName);
+            if (found) {
+              if (found.type === 'trigger') found.fire();
+              else if (found.type === 'boolean') found.value = true;
+              else if (found.type === 'number') found.value = 1;
+              console.log('[Mood] Fired via SM:', smName, targetName);
+              fired = true;
+              break;
+            }
+          } catch(_) {}
+        }
+        if (!fired) {
+          try { riveInstance.play(targetName); console.log('[Mood] Play fallback:', targetName); } catch(_) {}
+        }
       }
     }
 
@@ -223,7 +244,6 @@
       setStatus('Listening…');
       try {
         const signals = await analyze(text);
-        const s = await classify(text);
         // talk triggers (minimal interaction system)
         const emotion = (signals.valence === 'neg' && signals.arousal === 'high') ? 'distressed'
           : (signals.valence === 'neg' ? 'sad' : (signals.valence === 'pos' && signals.arousal === 'low' ? 'calm' : 'neutral'));
@@ -234,10 +254,16 @@
         userInputCount += 1;
         const randomTrigger = (userInputCount >= nextFeedbackTrigger);
 
+        // Always set mood based on sentiment
+        const s = await classify(text);
+        if (s === 'positive') setMood('happy');
+        else if (s === 'negative') setMood('sad');
+        else setMood('neutral');
+
         // 1) If talk triggers OR random trigger fire → words (and look_1..3)
         if (shouldTalk || randomTrigger) {
           userInputCount = 0;
-          nextFeedbackTrigger = 3 + Math.floor(Math.random()*3);
+          nextFeedbackTrigger = 2 + Math.floor(Math.random()*2);
           try {
             const msg = await fetchFeedback(!!signals.crisis, text);
             showFeedbackMessage(msg);
@@ -247,12 +273,8 @@
           // clear thinking message after words
           setStatus('');
         } else {
-          // 2) Otherwise, state-only (no words)
-          // hide any prior status immediately when we answer with state-only
+          // 2) Otherwise, state-only (no words) — mood already set above
           setStatus('');
-          if (s === 'positive') { setMood('happy'); return; }
-          if (s === 'neutral') { setMood('neutral'); return; }
-          if (s === 'negative') { setMood('sad'); return; }
         }
       } catch(e){ console.error('sendMessage error', e); }
       finally { setStatus(''); statusEl.classList.remove('breathe'); }
@@ -280,7 +302,7 @@
     let fadeTimeoutId = null;
     // Random feedback rule: trigger after 3-5 user inputs
     let userInputCount = 0;
-    let nextFeedbackTrigger = 3 + Math.floor(Math.random()*3); // 3,4,5
+    let nextFeedbackTrigger = 2 + Math.floor(Math.random()*2); // 2 or 3
     const SIMPLE_FEEDBACKS = ['Rest.', 'Shine.', 'Grow.', "I'm here.", 'Breathe.', 'You did well.', 'Keep going.'];
     let lookSequenceStarted = false;
 
