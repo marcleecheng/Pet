@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Rive Debug</title>
+    <script src="https://unpkg.com/@rive-app/canvas@2.7.0/rive.js"></script>
+</head>
+<body>
+    <h2>Rive State Machine Debug</h2>
+    <canvas id="pet" width="420" height="420" style="border:1px solid #ccc;"></canvas>
+    <div id="log" style="font-family:monospace; white-space:pre-wrap; margin-top:16px;"></div>
+    <div style="margin-top:16px;">
+        <button onclick="tryMood('happy')">Happy (change_G2)</button>
+        <button onclick="tryMood('neutral')">Neutral (change_G1)</button>
+        <button onclick="tryMood('sad')">Sad (change_H3)</button>
+    </div>
+    <script>
+    const log = document.getElementById('log');
+    function addLog(s) { log.textContent += s + '\n'; console.log(s); }
+
+    let riveInstance = null;
+    let allInputs = {};
+
+    // Try all possible state machines
+    const ALL_SM = ['State Machine 1','look','equipChange','fx','DressUp','state_machine','Main'];
+
+    function init() {
+        riveInstance = new rive.Rive({
+            src: '/dress_up.riv',
+            canvas: document.getElementById('pet'),
+            autoplay: true,
+            artboard: 'character',
+            stateMachines: ALL_SM,
+            layout: new rive.Layout({ fit: rive.Fit.Contain, alignment: rive.Alignment.Center }),
+            onLoad: () => {
+                addLog('=== Rive Loaded ===');
+
+                // List all artboards
+                try {
+                    addLog('\nArtboard: character');
+                } catch(e) { addLog('Artboard error: ' + e); }
+
+                // Try each SM and list inputs
+                for (const sm of ALL_SM) {
+                    try {
+                        const inputs = riveInstance.stateMachineInputs(sm);
+                        if (inputs && inputs.length > 0) {
+                            allInputs[sm] = inputs;
+                            addLog('\n--- State Machine: ' + sm + ' ---');
+                            addLog('Inputs (' + inputs.length + '):');
+                            inputs.forEach(inp => {
+                                const typeMap = {56: 'trigger', 59: 'boolean', 58: 'number'};
+                                addLog('  ' + inp.name + ' (type: ' + (typeMap[inp.type] || inp.type) + ', value: ' + inp.value + ')');
+                            });
+                        }
+                    } catch(e) {}
+                }
+
+                if (Object.keys(allInputs).length === 0) {
+                    addLog('\nNo state machine inputs found! Trying animations...');
+                    try {
+                        const anims = riveInstance.animationNames;
+                        addLog('Animations: ' + JSON.stringify(anims));
+                    } catch(e) { addLog('Cannot list animations: ' + e); }
+                }
+            },
+            onLoadError: (err) => { addLog('Load error: ' + err); }
+        });
+    }
+
+    function tryMood(mood) {
+        const map = { happy: 'change_G2', neutral: 'change_G1', sad: 'change_H3' };
+        const target = map[mood];
+        addLog('\n>>> Trying mood: ' + mood + ' -> ' + target);
+
+        for (const [smName, inputs] of Object.entries(allInputs)) {
+            const found = inputs.find(i => i.name === target);
+            if (found) {
+                addLog('Found in SM: ' + smName + ', type: ' + found.type);
+                if (found.type === 56 || found.type === 'trigger') { found.fire(); addLog('  -> FIRED trigger'); }
+                else if (found.type === 59 || found.type === 'boolean') { found.value = true; addLog('  -> SET boolean true'); }
+                else if (found.type === 58 || found.type === 'number') { found.value = 1; addLog('  -> SET number 1'); }
+                return;
+            }
+        }
+        addLog('NOT FOUND in any state machine!');
+        try { riveInstance.play(target); addLog('  -> Tried play() fallback'); } catch(e) { addLog('  -> play() failed: ' + e); }
+    }
+
+    init();
+    </script>
+</body>
+</html>

@@ -33,7 +33,7 @@ app.get('/api/health', (_req, res) => {
   const masked = key ? key.slice(0, 6) + '...' + key.slice(-4) : 'MISSING';
   res.json({
     ok: true,
-    model: process.env.OPENROUTER_MODEL || 'stepfun/step-3.5-flash:free',
+    model: process.env.OPENROUTER_MODEL || 'arcee-ai/trinity-large-preview:free',
     org: process.env.OPENROUTER_ORG || null,
     key: masked
   });
@@ -71,7 +71,7 @@ app.post('/api/sentiment', async (req, res) => {
       return res.status(500).json({ error: 'OPENROUTER_API_KEY missing/invalid on server' });
     }
 
-    const model = process.env.OPENROUTER_MODEL || 'stepfun/step-3.5-flash:free';
+    const model = process.env.OPENROUTER_MODEL || 'arcee-ai/trinity-large-preview:free';
     const headers = {
       'Authorization': `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
@@ -131,7 +131,7 @@ app.post('/api/feedback', async (req, res) => {
     const ip = req.headers['x-forwarded-for']?.toString().split(',')[0] || req.socket.remoteAddress || 'anon';
     const context = recentByIp.get(ip) || [];
 
-    const model = process.env.OPENROUTER_MODEL || 'stepfun/step-3.5-flash:free';
+    const model = process.env.OPENROUTER_MODEL || 'arcee-ai/trinity-large-preview:free';
     const headers = {
       'Authorization': `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
@@ -189,7 +189,7 @@ app.post('/api/analyze', async (req, res) => {
     const apiKey = (process.env.OPENROUTER_API_KEY || '').trim();
     if (!apiKey || !apiKey.startsWith('sk-')) return res.status(500).json({ error: 'OPENROUTER_API_KEY missing/invalid on server' });
 
-    const model = process.env.OPENROUTER_MODEL || 'stepfun/step-3.5-flash:free';
+    const model = process.env.OPENROUTER_MODEL || 'arcee-ai/trinity-large-preview:free';
     const headers = {
       'Authorization': `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
