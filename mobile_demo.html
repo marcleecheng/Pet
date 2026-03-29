@@ -203,25 +203,9 @@
       }
     }
 
-    async function classify(text){
-      const resp = await fetch('/api/sentiment', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text })
-      });
-      if (!resp.ok) throw new Error(await resp.text());
-      const data = await resp.json();
-      return data.sentiment || 'neutral';
-    }
-
-    async function fetchFeedback(crisis=false, userText=''){
-      const resp = await fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ crisis, text: userText }) });
-      if (!resp.ok) throw new Error(await resp.text());
-      const data = await resp.json();
-      return (data.text || SIMPLE_FEEDBACKS[randomInt(0, SIMPLE_FEEDBACKS.length - 1)]);
-    }
-
-    async function analyze(text){
-      const resp = await fetch('/api/analyze', {
+    // Single API call: sentiment + signals + feedback in one
+    async function interact(text){
+      const resp = await fetch('/api/interact', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text })
       });
@@ -233,47 +217,41 @@
       const textInput = document.getElementById('text');
       const text = textInput.value.trim();
       if (!text) return;
-      
+
       // Show the last message and clear input
       document.getElementById('lastMessage').textContent = text;
       // Add a flying chat bubble for the user's message
       addChatBubble(text);
       textInput.value = '';
-      
+
       statusEl.classList.add('breathe');
       setStatus('Listening…');
       try {
-        const signals = await analyze(text);
+        // 1 API call does everything
+        const data = await interact(text);
+
+        // Always set mood based on sentiment
+        if (data.sentiment === 'positive') setMood('happy');
+        else if (data.sentiment === 'negative') setMood('sad');
+        else setMood('neutral');
+
         // talk triggers (minimal interaction system)
-        const emotion = (signals.valence === 'neg' && signals.arousal === 'high') ? 'distressed'
-          : (signals.valence === 'neg' ? 'sad' : (signals.valence === 'pos' && signals.arousal === 'low' ? 'calm' : 'neutral'));
+        const emotion = (data.valence === 'neg' && data.arousal === 'high') ? 'distressed'
+          : (data.valence === 'neg' ? 'sad' : (data.valence === 'pos' && data.arousal === 'low' ? 'calm' : 'neutral'));
+        const shouldTalk = data.direct_question || data.addressed_pet || data.share || data.crisis || emotion === 'distressed';
 
-        const shouldTalk = signals.direct_question || signals.addressed_pet || signals.share || signals.crisis || emotion === 'distressed';
-
-        // random reinforcement rule (every 3-5 inputs) when silent
+        // random reinforcement rule (every 2-3 inputs)
         userInputCount += 1;
         const randomTrigger = (userInputCount >= nextFeedbackTrigger);
 
-        // Always set mood based on sentiment
-        const s = await classify(text);
-        if (s === 'positive') setMood('happy');
-        else if (s === 'negative') setMood('sad');
-        else setMood('neutral');
-
-        // 1) If talk triggers OR random trigger fire → words (and look_1..3)
+        // If talk triggers OR random trigger fire → show feedback
         if (shouldTalk || randomTrigger) {
           userInputCount = 0;
           nextFeedbackTrigger = 2 + Math.floor(Math.random()*2);
-          try {
-            const msg = await fetchFeedback(!!signals.crisis, text);
-            showFeedbackMessage(msg);
-          } catch(_) {
-            showFeedbackMessage();
-          }
-          // clear thinking message after words
+          showFeedbackMessage(data.feedback || SIMPLE_FEEDBACKS[randomInt(0, SIMPLE_FEEDBACKS.length - 1)]);
           setStatus('');
         } else {
-          // 2) Otherwise, state-only (no words) — mood already set above
+          // state-only (no words) — mood already set above
           setStatus('');
         }
       } catch(e){ console.error('sendMessage error', e); }

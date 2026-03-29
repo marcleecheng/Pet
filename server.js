@@ -231,6 +231,85 @@ app.post('/api/analyze', async (req, res) => {
   }
 });
 
+// Combined endpoint: 1 LLM call → sentiment + signals + feedback
+app.post('/api/interact', async (req, res) => {
+  try {
+    const { text } = req.body || {};
+    if (!text || typeof text !== 'string') return res.status(400).json({ error: 'text required' });
+    const apiKey = (process.env.OPENROUTER_API_KEY || '').trim();
+    if (!apiKey || !apiKey.startsWith('sk-')) return res.status(500).json({ error: 'OPENROUTER_API_KEY missing/invalid on server' });
+
+    const ip = req.headers['x-forwarded-for']?.toString().split(',')[0] || req.socket.remoteAddress || 'anon';
+    const context = pushContext(ip, text);
+
+    const model = process.env.OPENROUTER_MODEL || 'arcee-ai/trinity-large-preview:free';
+    const headers = {
+      'Authorization': `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+      'HTTP-Referer': process.env.APP_REFERER || 'http://localhost:3000',
+      'X-Title': process.env.APP_TITLE || 'Pet Companion'
+    };
+    if (process.env.OPENROUTER_ORG) headers['X-OpenRouter-Organization'] = process.env.OPENROUTER_ORG;
+
+    const prompt = `Analyze this user message and respond as a wise, loyal pet companion.
+Return JSON only with these keys:
+- sentiment: "positive", "neutral", or "negative"
+- valence: "neg", "neutral", or "pos"
+- arousal: "low", "med", or "high"
+- direct_question: boolean (user asks a question?)
+- addressed_pet: boolean (user greets or addresses pet?)
+- share: boolean (>=12 words or starts with "I feel"/"I'm"/"Today"?)
+- crisis: boolean (self-harm intent?)
+- feedback: a 5-10 word warm, supportive line as a loyal pet (no emojis, no quotes, no hashtags)
+
+User message: ${text}
+Recent context: ${context.join(' ')}`;
+
+    const payload = {
+      model,
+      messages: [
+        { role: 'system', content: 'You are a wise, loyal pet companion that also analyzes user sentiment. Return strict JSON only. The feedback field should be warm with a hint of humor (never sarcasm), 5-10 words, no emojis/quotes/hashtags.' },
+        { role: 'user', content: prompt }
+      ],
+      temperature: 0.4,
+      max_tokens: 200
+    };
+
+    const resp = await fetchWithRetry('https://openrouter.ai/api/v1/chat/completions', { method: 'POST', headers, body: JSON.stringify(payload), agent: getHttpsAgent() });
+    if (!resp.ok) return res.status(resp.status).json({ error: await resp.text() });
+    const json = await resp.json();
+    let content = (json?.choices?.[0]?.message?.content || '{}').trim();
+    // Try to extract JSON if wrapped in markdown code block
+    const jsonMatch = content.match(/```(?:json)?\s*([\s\S]*?)```/);
+    if (jsonMatch) content = jsonMatch[1].trim();
+    let parsed;
+    try { parsed = JSON.parse(content); } catch { parsed = {}; }
+
+    // Normalize
+    let sentiment = 'neutral';
+    if (/positive/i.test(parsed.sentiment)) sentiment = 'positive';
+    else if (/negative/i.test(parsed.sentiment)) sentiment = 'negative';
+
+    let feedbackText = (parsed.feedback || '').replace(/[\n\r]+/g, ' ').replace(/^"|"$/g, '').trim();
+    const words = feedbackText.split(/\s+/);
+    if (words.length > 10) feedbackText = words.slice(0, 10).join(' ');
+    if (words.length < 3) feedbackText = 'I am here with you.';
+
+    return res.json({
+      sentiment,
+      valence: ['neg','neutral','pos'].includes(parsed.valence) ? parsed.valence : 'neutral',
+      arousal: ['low','med','high'].includes(parsed.arousal) ? parsed.arousal : 'med',
+      direct_question: !!parsed.direct_question,
+      addressed_pet: !!parsed.addressed_pet,
+      share: !!parsed.share,
+      crisis: !!parsed.crisis,
+      feedback: feedbackText,
+    });
+  } catch (e) {
+    return res.status(500).json({ error: e?.message || 'unknown error' });
+  }
+});
+
 // --- Networking helpers: retries, timeouts, IPv4 enforcement ---
 function getHttpsAgent() {
   const keepAlive = true;
